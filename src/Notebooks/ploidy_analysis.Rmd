@@ -1308,6 +1308,79 @@ ggsave(filename = "/Users/debanjansaha/Desktop/train_lossplot.pdf", plot = p5, w
 
 ```
 
+#Revision 2 - Training and Validation error - See accompanying Jupyter Notebook
+```{r}
+library(patchwork)
+#Read in loss curves with before and after hyperparameter grid search and early stopping implemented (NN, XGB, SVM)
+loss_plots_pca_c <- read.csv(file = "/Users/debanjansaha/Desktop/sparc_manuscript/SPARC/manuscript/sparc_revision_folder_v2/gridsearch_train_kfvalid.csv", header = T)
+xlabs <- c(LogisticRegression = "Iteration", NeuralNet = "Epoch", RandomForest = "Trees", SVM = "C", XGBoost = "Boosting round")  
+p5 <- loss_plots_pca_c %>% dplyr::filter(stage == "before")%>%
+  pivot_longer(cols = c(train_loss, test_loss), names_to = "split", values_to = "loss") %>%
+  mutate(
+    split = dplyr::recode(split, train_loss = "Train Loss", test_loss = "Test Loss"),
+    model_str = as.character(model),
+    facet_label = paste0(model_str, "\n(x: ", xlabs[model_str], ")")
+  ) %>% 
+  ggplot(aes(x = x, y = loss, color = factor(fold), linetype = split)) +
+  geom_line(alpha = 0.8) +            
+  facet_wrap(~ facet_label, scales = "free" )+
+  scale_color_aaas(name = "Fold") +
+  scale_linetype_manual(values = c("Train Loss" = "solid", "Test Loss" = "dashed"), name = NULL) +
+  labs(y = "Log Loss", title = "Before Hyperparameter Tuning and Early Stopping") +
+  theme_bw()
+
+p6 <- loss_plots_pca_c %>% dplyr::filter(stage == "after")%>%
+  pivot_longer(cols = c(train_loss, test_loss), names_to = "split", values_to = "loss") %>%
+  mutate(
+        split = dplyr::recode(split, train_loss = "Train Loss", test_loss = "Test Loss"),
+    model_str = as.character(model),
+    facet_label = paste0(model_str, "\n(x: ", xlabs[model_str], ")")
+  ) %>% 
+  ggplot(aes(x = x, y = loss, color = factor(fold), linetype = split)) +
+  geom_line(alpha = 0.8) +            
+  facet_wrap(~ facet_label, scales = "free" )+
+  scale_color_aaas(name = "Fold") +
+  scale_linetype_manual(values = c("Train Loss" = "solid", "Test Loss" = "dashed"), name = NULL) +
+  labs(y = "Log Loss", title = "After Hyperparameter Tuning and Early stopping") +
+  theme_bw()
+
+pdf("/Users/debanjansaha/Desktop/sparc_manuscript/SPARC/manuscript/sparc_revision_folder_v2/trainloss_tuning.pdf", width = 8, height = 10)
+p5/p6
+dev.off()
+
+#Read in metrics
+kfoldmetrics_pca_c <- read.csv(file = "/Users/debanjansaha/Desktop/sparc_manuscript/SPARC/manuscript/sparc_revision_folder_v2/kfold_metrics.csv", header = T)
+
+
+metrics <- c("AUC", "AUPRC", "F1", "Recall", "Specificity", "Accuracy")
+
+df <- kfoldmetrics_pca_c %>%
+  mutate(stage = factor(stage, levels = c("before", "after"))) %>%
+  group_by(model, stage) %>%
+  mutate(fold = row_number()) %>%
+  ungroup()
+
+
+df <- df %>%
+  mutate(stage = factor(stage, levels = c("before", "after"))) %>%
+  group_by(model, stage) %>%
+  mutate(fold = row_number()) %>%
+  ungroup()
+
+p_all <- df %>%
+  pivot_longer(c(AUC, AUPRC, F1, Recall, Specificity, Accuracy),
+               names_to = "metric", values_to = "value") %>%
+  ggplot(aes(factor(fold), value, fill = stage)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  facet_grid(metric ~ model, scales = "free_y") +
+  labs(x = "Fold", y = NULL, fill = NULL, title = "Cross validation metrics before and \nafter hyperparameter tuning and early stopping ") +
+  theme_bw(base_size = 12) +
+  theme(legend.position = "top") + scale_fill_viridis_d(end = 0.5)
+
+
+ggsave("../../sparc_manuscript/SPARC/manuscript/sparc_revision_folder_v2/all_metrics_bars.pdf", p_all, width = 12, height = 10)
+```
+
 #Consort plot of workflow
 ```{r}
 #Sum cells to total in PC3 of 165,040 tumor cells

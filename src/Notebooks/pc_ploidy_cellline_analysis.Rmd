@@ -1,0 +1,199 @@
+---
+title: "pc_ploidy_cellline_analysis"
+output: html_document
+date: "2026-09-20"
+description: "R notebook to calculate QC metrics per cell line used in SPARC
+---
+```{r}
+install.packages(
+  "pak",
+  lib = "/storage1/fs1/christophermaher/Active/maherlab/saha.d/R_libs",
+  repos = sprintf("https://r-lib.github.io/p/pak/stable/%s/%s/%s", .Platform$pkgType, R.Version()$os, R.Version()$arch)
+)
+
+lib <- "/storage1/fs1/christophermaher/Active/maherlab/saha.d/R_libs"
+.libPaths(c(lib, .libPaths()))
+install.packages("fs", lib = lib, type = "source",
+                 repos = "https://cloud.r-project.org")
+
+pak::pkg_install("tidyverse", lib = lib)
+```
+
+```{r}
+
+lib <- "/storage1/fs1/christophermaher/Active/maherlab/saha.d/R_libs"
+.libPaths(c(lib, .libPaths()))
+
+if (!requireNamespace("remotes", quietly = TRUE)) {
+  install.packages("remotes", lib = lib)
+}
+
+remotes::install_github("mojaveazure/seurat-disk", lib = lib, upgrade = "never")
+
+library(SeuratDisk, lib.loc = lib)
+find.package("SeuratDisk")   # should point to your R_libs
+```
+
+
+
+```{r}
+#setwd("/storage1/fs1/christophermaher/Active/maherlab/saha.d/projects")
+library(Seurat)
+library(tidyverse)
+library(Matrix)
+library(R.utils)
+library(ggsci)
+#.libPaths(c("/storage1/fs1/christophermaher/Active/maherlab/saha.d/R_libs", .libPaths()))
+#.libPaths()
+```
+
+
+#Obtain counts for each dataset
+```{r}
+
+#Load PC3 cells from Seurat object - n = 165,040
+pc3 <- readRDS("../data/cellline/PC3_ser.rds")
+#QC metrics
+pc3@meta.data %>% dplyr::select(c("nCount_RNA", "nFeature_RNA", "Percent.MT", "S.Score", "G2M.Score" )) %>% summary()
+pc3$Notation %>% unique()
+pc3$Phase %>% table()
+
+#MDA cells from Seurat object - n = 139,174
+mda <- readRDS("../data/cellline/MDA_ser.rds")
+mda@meta.data %>% dplyr::select(c("nCount_RNA", "nFeature_RNA", "Percent.MT", "S.Score", "G2M.Score" )) %>% summary()
+
+
+#Load mCRPC data from Metadata with QC metrics - n = 119,083
+mcrpc <- read.csv("../data/crpc/GSE264573_msk_allcells.metadata.csv")
+mcrpc %>% dplyr::select(c("nCount_RNA", "nFeature_RNA", "percent.mt", "S.Score", "G2M.Score" )) %>% summary()
+mcrpc$coarse_ano %>% table()
+```
+
+#CopyKAT simulation testing
+```{r}
+library(tidyverse)
+
+# 1. Point to the directory containing your prediction .txt files
+pred_dir <- "/storage1/fs1/christophermaher/Active/maherlab/saha.d/projects/prostate_ploidy/R/copykat_simulation//"
+pred_dir <- "/Users/debanjansaha/Documents/GitHub/SPARC/data/copykat_simulation/"
+
+pred_files <- list.files(path = pred_dir, pattern = "\\_pc1000_copykat_prediction.txt$", full.names = TRUE)
+
+# 2. Loop through all files, parse ground truth vs. prediction, and summarize
+results_summary <- purrr::map_dfr(pred_files, function(file_path) {
+  
+  # Read the prediction file (adjust col_names if your files already have a header)
+  df <- read_table(file_path, col_names = c("cell_id", "pred_ploidy"), show_col_types = FALSE) %>%
+    # If your files have a header row, remove `col_names = ...` above and rename columns instead
+    mutate(
+      file_name = basename(file_path),
+      # Adjust the regex below if your spike-in barcodes use a different prefix/pattern
+      true_group = if_else(
+        str_detect(cell_id, regex("spike", ignore_case = TRUE)),
+        "spikein",
+        "nonspikein"
+      ),
+      pred_ploidy = str_to_lower(str_trim(pred_ploidy))) #%>%
+    #filter(pred_ploidy %in% c("diploid", "aneuploid"))
+
+  # Count 2x2 contingency table per file
+  counts <- df %>%
+    dplyr::count(true_group, pred_ploidy) %>%
+    pivot_wider(
+      names_from = c(true_group, pred_ploidy),
+      values_from = n,
+      values_fill = 0
+    )
+
+  # Ensure all 4 combinations exist even if a count is 0
+  for (col in c("spikein_diploid", "spikein_aneuploid", "nonspikein_diploid", "nonspikein_aneuploid", "spikein_not.defined")) {
+    if (!col %in% names(counts)) counts[[col]] <- 0L
+  }
+  
+  # Calculate ratios & accuracy metrics
+  counts %>%
+    mutate(
+      file_name         = basename(file_path),
+      total_cells       = spikein_diploid + spikein_aneuploid + nonspikein_diploid + nonspikein_aneuploid + spikein_not.defined,
+      true_spikein_pct  = (spikein_diploid + spikein_aneuploid + spikein_not.defined) / total_cells,
+      pred_diploid_pct  = (spikein_diploid + nonspikein_diploid) / total_cells,
+      # Accuracy within each group
+      spikein_recall    = spikein_diploid / (spikein_diploid + spikein_aneuploid + spikein_not.defined),       # True diploid rate
+      cellline_recall   = nonspikein_aneuploid / (nonspikein_aneuploid + nonspikein_diploid), # True aneuploid rate
+      overall_accuracy  = (spikein_diploid + nonspikein_aneuploid) / total_cells,
+      undefined_pct = spikein_not.defined / total_cells,
+      undefined_recall    = spikein_not.defined / (spikein_diploid + spikein_aneuploid + spikein_not.defined)
+    ) %>%
+    dplyr::select(
+      file_name, total_cells,
+      true_spikein_pct, pred_diploid_pct,
+      spikein_diploid, spikein_aneuploid,
+      nonspikein_aneuploid, nonspikein_diploid,
+      spikein_recall, cellline_recall, overall_accuracy, undefined_pct, undefined_recall
+    )
+})
+
+
+param_grid <- expand.grid(
+  n_pc3 = c(1000),
+  pc3_to_spikein_ratio = c(0.25, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4) 
+)
+
+param_grid$n_spikein <- round(4 * param_grid$n_pc3 * param_grid$pc3_to_spikein_ratio)
+param_grid$total_cells <- 4000 + param_grid$n_spikein
+
+results_summary <- merge(param_grid, results_summary)
+
+print(results_summary)
+
+View(results_summary)
+```
+
+
+```{r}
+
+plot_df <- results_summary %>%
+  # Extract the numeric spike-in count (e.g., 1000, 2000) for clean ordering if needed
+  mutate(spikein_count = as.numeric(str_extract(file_name, "(?<=sp)\\d+"))) %>%
+  pivot_longer(
+    cols = c(
+      pred_diploid_pct,
+      spikein_recall,
+      cellline_recall,
+      overall_accuracy,
+      undefined_pct,
+      undefined_recall
+    ),
+    names_to = "metric",
+    values_to = "value"
+  ) %>%
+  mutate(
+    metric = recode(
+      metric,
+      "spikein_recall"   = "Spike-in Recall (True Diploid)",
+      "cellline_recall"  = "Cell Line Recall (True Aneuploid)",
+      "undefined_pct" = "Undefined Rate"
+    )) %>% dplyr::filter(metric %in% c("Spike-in Recall (True Diploid)","Cell Line Recall (True Aneuploid)", "Undefined Rate" ))
+
+# Line plot with True Spike-in % on the X-axis
+
+
+p <- ggplot(plot_df, aes(x = pc3_to_spikein_ratio, y = value, color = metric)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.5) +
+facet_wrap(~ metric, ncol = 3,scales = "free_y")  + scale_color_viridis_d(end = 0.5) + 
+  labs(
+    title = "CopyKAT Performance Across Spike-in Proportions",
+    x = "Spikein to PC3 ratio",
+    y = "Proportion / Rate",
+    color = "Metric"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(legend.position = "none") 
+
+ggsave(p, file = "/Users/debanjansaha/Desktop/spikein_copykat_sim_res.pdf", width = 10, height = 5)
+
+```
+
+
+
