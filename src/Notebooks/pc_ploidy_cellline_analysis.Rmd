@@ -2,7 +2,7 @@
 title: "pc_ploidy_cellline_analysis"
 output: html_document
 date: "2026-09-20"
-description: "R notebook to calculate QC metrics per cell line used in SPARC
+description: "R notebook to calculate QC metrics per cell line used in SPARC and visuals for CopyKAT testing 
 ---
 ```{r}
 install.packages(
@@ -35,7 +35,7 @@ find.package("SeuratDisk")   # should point to your R_libs
 ```
 
 
-
+#Set libraries
 ```{r}
 #setwd("/storage1/fs1/christophermaher/Active/maherlab/saha.d/projects")
 library(Seurat)
@@ -73,30 +73,30 @@ mcrpc$coarse_ano %>% table()
 ```{r}
 library(tidyverse)
 
-# 1. Point to the directory containing your prediction .txt files
+#Working dir for CopyKAT native prediction method results
 pred_dir <- "/storage1/fs1/christophermaher/Active/maherlab/saha.d/projects/prostate_ploidy/R/copykat_simulation//"
 pred_dir <- "/Users/debanjansaha/Documents/GitHub/SPARC/data/copykat_simulation/"
 
 pred_files <- list.files(path = pred_dir, pattern = "\\_pc1000_copykat_prediction.txt$", full.names = TRUE)
 
-# 2. Loop through all files, parse ground truth vs. prediction, and summarize
+#Loop thru files
 results_summary <- purrr::map_dfr(pred_files, function(file_path) {
   
-  # Read the prediction file (adjust col_names if your files already have a header)
+  #Read the prediction file 
   df <- read_table(file_path, col_names = c("cell_id", "pred_ploidy"), show_col_types = FALSE) %>%
-    # If your files have a header row, remove `col_names = ...` above and rename columns instead
+    
     mutate(
       file_name = basename(file_path),
-      # Adjust the regex below if your spike-in barcodes use a different prefix/pattern
+      #Regex for cell id to pull spikein and nonspikein (PC3)
       true_group = if_else(
         str_detect(cell_id, regex("spike", ignore_case = TRUE)),
         "spikein",
         "nonspikein"
       ),
-      pred_ploidy = str_to_lower(str_trim(pred_ploidy))) #%>%
-    #filter(pred_ploidy %in% c("diploid", "aneuploid"))
+      pred_ploidy = str_to_lower(str_trim(pred_ploidy))) 
 
-  # Count 2x2 contingency table per file
+
+  #Count 2x2 contingency table per file - compares cell ids as ground truth with CopyKAT native prediction aneuploidy method to assess accuracy 
   counts <- df %>%
     dplyr::count(true_group, pred_ploidy) %>%
     pivot_wider(
@@ -105,24 +105,24 @@ results_summary <- purrr::map_dfr(pred_files, function(file_path) {
       values_fill = 0
     )
 
-  # Ensure all 4 combinations exist even if a count is 0
+  #Ensure all 4 combinations exist even if a count is 0
   for (col in c("spikein_diploid", "spikein_aneuploid", "nonspikein_diploid", "nonspikein_aneuploid", "spikein_not.defined")) {
     if (!col %in% names(counts)) counts[[col]] <- 0L
   }
   
-  # Calculate ratios & accuracy metrics
+  #Calculate ratios & accuracy metrics
   counts %>%
     mutate(
       file_name         = basename(file_path),
       total_cells       = spikein_diploid + spikein_aneuploid + nonspikein_diploid + nonspikein_aneuploid + spikein_not.defined,
       true_spikein_pct  = (spikein_diploid + spikein_aneuploid + spikein_not.defined) / total_cells,
       pred_diploid_pct  = (spikein_diploid + nonspikein_diploid) / total_cells,
-      # Accuracy within each group
-      spikein_recall    = spikein_diploid / (spikein_diploid + spikein_aneuploid + spikein_not.defined),       # True diploid rate
-      cellline_recall   = nonspikein_aneuploid / (nonspikein_aneuploid + nonspikein_diploid), # True aneuploid rate
+      #Accuracy within each group
+      spikein_recall    = spikein_diploid / (spikein_diploid + spikein_aneuploid + spikein_not.defined),       #True diploid rate out of spikein cells
+      cellline_recall   = nonspikein_aneuploid / (nonspikein_aneuploid + nonspikein_diploid), #True aneuploid rate out of all PC3 cells
       overall_accuracy  = (spikein_diploid + nonspikein_aneuploid) / total_cells,
-      undefined_pct = spikein_not.defined / total_cells,
-      undefined_recall    = spikein_not.defined / (spikein_diploid + spikein_aneuploid + spikein_not.defined)
+      undefined_pct = spikein_not.defined / total_cells, #Undefined rate i.e cells CopyKAT could not resolve out of total
+      undefined_recall    = spikein_not.defined / (spikein_diploid + spikein_aneuploid + spikein_not.defined) 
     ) %>%
     dplyr::select(
       file_name, total_cells,
@@ -133,27 +133,22 @@ results_summary <- purrr::map_dfr(pred_files, function(file_path) {
     )
 })
 
-
+#Merge ratios of spikein:PC3 with appropriate cell numbers
 param_grid <- expand.grid(
   n_pc3 = c(1000),
   pc3_to_spikein_ratio = c(0.25, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4) 
 )
-
 param_grid$n_spikein <- round(4 * param_grid$n_pc3 * param_grid$pc3_to_spikein_ratio)
 param_grid$total_cells <- 4000 + param_grid$n_spikein
-
 results_summary <- merge(param_grid, results_summary)
 
-print(results_summary)
-
-View(results_summary)
 ```
 
-
+#Plotting
 ```{r}
-
+#Plot Diploid, Aneuploid recalls and undefined rate
 plot_df <- results_summary %>%
-  # Extract the numeric spike-in count (e.g., 1000, 2000) for clean ordering if needed
+  #Extract the numeric spike-in count (e.g., 1000, 2000)
   mutate(spikein_count = as.numeric(str_extract(file_name, "(?<=sp)\\d+"))) %>%
   pivot_longer(
     cols = c(
@@ -175,9 +170,7 @@ plot_df <- results_summary %>%
       "undefined_pct" = "Undefined Rate"
     )) %>% dplyr::filter(metric %in% c("Spike-in Recall (True Diploid)","Cell Line Recall (True Aneuploid)", "Undefined Rate" ))
 
-# Line plot with True Spike-in % on the X-axis
-
-
+#Line plot with True Spike-in % on the X-axis
 p <- ggplot(plot_df, aes(x = pc3_to_spikein_ratio, y = value, color = metric)) +
   geom_line(linewidth = 1) +
   geom_point(size = 2.5) +
