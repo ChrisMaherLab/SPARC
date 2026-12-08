@@ -1373,12 +1373,12 @@ p_all <- df %>%
   ggplot(aes(factor(fold), value, fill = stage)) +
   geom_col(position = position_dodge(width = 0.8), width = 0.75) +
   facet_grid(metric ~ model, scales = "free_y") +
-  labs(x = "Fold", y = NULL, fill = NULL, title = "Cross validation metrics before and \nafter hyperparameter tuning and early stopping ") +
+  labs(x = "Fold", y = NULL, fill = NULL, title = "Cross validation metrics before and \nafter Hyperparameter Tuning and Early Stopping ") +
   theme_bw(base_size = 12) +
   theme(legend.position = "top") + scale_fill_viridis_d(end = 0.5)
 
 
-ggsave("../../sparc_manuscript/SPARC/manuscript/sparc_revision_folder_v2/all_metrics_bars.pdf", p_all, width = 12, height = 10)
+ggsave("/Users/debanjansaha/Desktop/sparc_manuscript/SPARC/manuscript/sparc_revision_folder_v2/all_metrics_bars.pdf", p_all, width = 12, height = 10)
 ```
 
 #Consort plot of workflow
